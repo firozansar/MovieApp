@@ -2,7 +2,7 @@
 
 An Android application powered by [The Movie Database (TMDB)](https://www.themoviedb.org) API, built with **Kotlin**, **Jetpack Compose**, and **MVI (Model-View-Intent)** architecture.
 
-<img src="static/Screenshot_1.png" width="500" />
+<img src="Screenshot.png" width="500" />
 
 ---
 
