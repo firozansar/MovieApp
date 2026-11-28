@@ -1,145 +1,157 @@
 package info.firozansari.movieapp.presentation.home
 
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import com.squareup.moshi.Moshi
 import dagger.hilt.android.lifecycle.HiltViewModel
-import info.firozansari.movieapp.data.repository.MoviesRepository
 import info.firozansari.movieapp.data.api.response.HomeFeed
-import info.firozansari.movieapp.data.api.response.HomeFeedData
+import info.firozansari.movieapp.data.repository.MoviesRepository
 import info.firozansari.movieapp.domain.requests.AddToWatchListRequest
-import info.firozansari.movieapp.domain.responses.MovieListResponse
-import info.firozansari.movieapp.domain.responses.TmdbErrorResponse
-import info.firozansari.movieapp.presentation.BaseViewModel
-import info.firozansari.movieapp.presentation.Config.ANIME_SERIES
-import info.firozansari.movieapp.presentation.Config.BOLLYWOOD_MOVIES
+import info.firozansari.movieapp.domain.responses.MovieResult
+import info.firozansari.movieapp.presentation.Config.MOVIE
 import info.firozansari.movieapp.presentation.Config.NEWLY_LAUNCHED
 import info.firozansari.movieapp.presentation.Config.POPULAR_MOVIES
 import info.firozansari.movieapp.presentation.Config.POPULAR_TV_SHOWS
 import info.firozansari.movieapp.presentation.Config.TOP_RATED_MOVIES
+import info.firozansari.movieapp.presentation.Config.TV
+import info.firozansari.movieapp.presentation.mvi.MviViewModel
+import info.firozansari.movieapp.presentation.ui.components.isMovieMedia
 import info.firozansari.movieapp.presentation.util.ErrorType
 import info.firozansari.movieapp.presentation.util.Resource
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import okhttp3.ResponseBody
-import retrofit2.HttpException
-import java.io.IOException
 import javax.inject.Inject
-import kotlin.random.Random
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val movieRepo: MoviesRepository
-) : BaseViewModel(movieRepo) {
-
-    private var _allFeedList: MutableLiveData<Resource<HomeFeedData>> = MutableLiveData()
-    var allFeedList: LiveData<Resource<HomeFeedData>> = _allFeedList
+) : MviViewModel<HomeUiState, HomeIntent, HomeEffect>(HomeUiState()) {
 
     init {
-        fetchAllFeedLists()
+        onIntent(HomeIntent.LoadFeed)
     }
 
-    fun retry() = fetchAllFeedLists()
+    override fun handleIntent(intent: HomeIntent) {
+        when (intent) {
+            HomeIntent.LoadFeed,
+            HomeIntent.Retry -> fetchAllFeedLists()
 
-    private fun fetchAllFeedLists() = viewModelScope.launch {
-        _allFeedList.postValue(Resource.Loading())
-        try {
-            coroutineScope {
-                val nowPlayingMoviesListDef: Deferred<Resource<MovieListResponse>> =
-                    async { movieRepo.fetchNowPlayingMovies() }
-                val popularMoviesListDef = async { movieRepo.fetchPopularMovies() }
-                val popularTvListDef = async { movieRepo.fetchPopularTvShows() }
-                val topRatedMoviesListDef = async { movieRepo.fetchTopRatedMovies() }
-                //val animeSeriesDef = async { movieRepo.fetchAnimeSeries() }
-                //val bollywoodDef = async { movieRepo.fetchBollywoodMovies() }
+            is HomeIntent.SelectMediaForPreview -> {
+                setState { copy(selectedMediaForPreview = intent.media) }
+            }
 
-                val wholeList = mutableListOf<HomeFeed>()
+            HomeIntent.DismissMediaPreview -> {
+                setState { copy(selectedMediaForPreview = null) }
+            }
 
-                // Now playing
-                val nowPlayingMoviesList: Resource<MovieListResponse> =
-                    nowPlayingMoviesListDef.await()
-                // Popular Movies
-                val popularMoviesList = popularMoviesListDef.await()
-                // Popular Tv
-                val popularTvList = popularTvListDef.await()
-                // Top Rated
-                val topRatedMoviesList = topRatedMoviesListDef.await()
-                // Anime Series
-                //val animeSeriesList = animeSeriesDef.await()
-                // Bollywood
-                //val bollywoodList = bollywoodDef.await()
+            is HomeIntent.OpenMediaDetail -> {
+                setState { copy(selectedMediaForPreview = null) }
+                sendEffect { HomeEffect.NavigateToDetail(intent.mediaId, intent.isMovie) }
+            }
 
-                wholeList.add(HomeFeed(NEWLY_LAUNCHED, nowPlayingMoviesList.data!!.movieResults))
-                wholeList.add(HomeFeed(POPULAR_MOVIES, popularMoviesList.data!!.movieResults))
-                wholeList.add(HomeFeed(POPULAR_TV_SHOWS, popularTvList.data!!.movieResults))
-                wholeList.add(HomeFeed(TOP_RATED_MOVIES, topRatedMoviesList.data!!.movieResults))
-//                wholeList.add(HomeFeed(ANIME_SERIES, animeSeriesList.data!!.movieResults))
-//                wholeList.add(HomeFeed(BOLLYWOOD_MOVIES, bollywoodList.data!!.movieResults))
+            is HomeIntent.SeeAllCategory -> {
+                sendEffect { HomeEffect.NavigateToCategory(intent.category) }
+            }
 
-                _allFeedList.postValue(
-                    Resource.Success(
-                        data = HomeFeedData(
-                            bannerMovie = nowPlayingMoviesList.data.movieResults[
-                                Random.nextInt(
-                                    0,
-                                    9
-                                )
-                            ],
-                            homeFeedList = wholeList
-                        )
+            is HomeIntent.AddToWatchlist -> addToWatchlist(intent.media)
+        }
+    }
+
+    private fun fetchAllFeedLists() {
+        viewModelScope.launch {
+            setState { copy(isLoading = true, errorMessage = null, errorType = null) }
+            try {
+                coroutineScope {
+                    val nowPlayingDef = async { movieRepo.fetchNowPlayingMovies() }
+                    val popularMoviesDef = async { movieRepo.fetchPopularMovies() }
+                    val popularTvDef = async { movieRepo.fetchPopularTvShows() }
+                    val topRatedDef = async { movieRepo.fetchTopRatedMovies() }
+
+                    val nowPlaying = nowPlayingDef.await()
+                    val popularMovies = popularMoviesDef.await()
+                    val popularTv = popularTvDef.await()
+                    val topRated = topRatedDef.await()
+
+                    val feeds = mutableListOf<HomeFeed>()
+                    nowPlaying.data?.movieResults?.takeIf { it.isNotEmpty() }?.let {
+                        feeds.add(HomeFeed(NEWLY_LAUNCHED, it))
+                    }
+                    popularMovies.data?.movieResults?.takeIf { it.isNotEmpty() }?.let {
+                        feeds.add(HomeFeed(POPULAR_MOVIES, it))
+                    }
+                    popularTv.data?.movieResults?.takeIf { it.isNotEmpty() }?.let {
+                        feeds.add(HomeFeed(POPULAR_TV_SHOWS, it))
+                    }
+                    topRated.data?.movieResults?.takeIf { it.isNotEmpty() }?.let {
+                        feeds.add(HomeFeed(TOP_RATED_MOVIES, it))
+                    }
+
+                    if (feeds.isEmpty()) {
+                        val firstError = listOf(nowPlaying, popularMovies, popularTv, topRated)
+                            .filterIsInstance<Resource.Error<*>>()
+                            .firstOrNull()
+                        setState {
+                            copy(
+                                isLoading = false,
+                                errorMessage = firstError?.message ?: "Something went wrong",
+                                errorType = firstError?.errorType ?: ErrorType.UNKNOWN
+                            )
+                        }
+                    } else {
+                        val bannerCandidates = nowPlaying.data?.movieResults.orEmpty()
+                        val banner = bannerCandidates.firstOrNull() ?: feeds.first().list.firstOrNull()
+                        setState {
+                            copy(
+                                isLoading = false,
+                                bannerMovie = banner,
+                                feeds = feeds,
+                                errorMessage = null,
+                                errorType = null
+                            )
+                        }
+                    }
+                }
+            } catch (throwable: Throwable) {
+                setState {
+                    copy(
+                        isLoading = false,
+                        errorMessage = throwable.message ?: "Something went wrong",
+                        errorType = ErrorType.UNKNOWN
+                    )
+                }
+            }
+        }
+    }
+
+    private fun addToWatchlist(media: MovieResult) {
+        viewModelScope.launch {
+            val sessionId = movieRepo.getSessionId().first()
+            val accountId = movieRepo.getAccountId().first()
+            if (sessionId != null && accountId != null) {
+                val result = movieRepo.addToWatchList(
+                    accountId = accountId,
+                    sessionId = sessionId,
+                    addToWatchListRequest = AddToWatchListRequest(
+                        mediaId = media.id,
+                        mediaType = if (media.isMovieMedia()) MOVIE else TV,
+                        watchlist = true
                     )
                 )
-            }
-        } catch (throwable: Throwable) {
-            when (throwable) {
-                is HttpException -> {
-                    val errorResponse: TmdbErrorResponse? = convertErrorBody(throwable)
-                    _allFeedList.postValue(
-                        Resource.Error(
-                            errorMessage = errorResponse?.statusMessage ?: "Something went wrong",
-                            errorType = ErrorType.HTTP
-                        )
-                    )
+                when (result) {
+                    is Resource.Success -> sendEffect { HomeEffect.ShowMessage("Added to My List") }
+                    is Resource.Error -> sendEffect {
+                        HomeEffect.ShowMessage(result.message ?: "Something went wrong")
+                    }
+                    is Resource.Loading -> Unit
                 }
-                is IOException -> {
-                    _allFeedList.postValue(
-                        Resource.Error(
-                            "Please check your internet connection",
-                            errorType = ErrorType.NETWORK
-                        )
-                    )
-                }
-                else -> {
-                    _allFeedList.postValue(
-                        Resource.Error(
-                            errorMessage = throwable.message ?: "Something went wrong",
-                            errorType = ErrorType.UNKNOWN
-                        )
+            } else {
+                sendEffect {
+                    HomeEffect.ShowMessage(
+                        message = "Please sign in to save to My List",
+                        showLoginAction = true
                     )
                 }
             }
         }
-    }
-
-    private fun convertErrorBody(throwable: Throwable): TmdbErrorResponse? {
-        return try {
-            (throwable as HttpException).response()?.errorBody()?.source()?.let {
-                val moshiAdapter = Moshi.Builder().build().adapter(TmdbErrorResponse::class.java)
-                moshiAdapter.fromJson(it)
-            }
-        } catch (exception: Exception) {
-            null
-        }
-    }
-
-    suspend fun addToWatchList(
-        accountId: Int,
-        sessionId: String,
-        addToWatchListRequest: AddToWatchListRequest
-    ): Resource<ResponseBody> {
-        return movieRepo.addToWatchList(accountId, sessionId, addToWatchListRequest)
     }
 }

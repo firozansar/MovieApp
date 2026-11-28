@@ -1,8 +1,6 @@
 package info.firozansari.movieapp.data.repository
 
-import androidx.lifecycle.LiveData
 import androidx.paging.PagingData
-import androidx.room.Ignore
 import info.firozansari.movieapp.data.api.TMDBApiServiceV3
 import info.firozansari.movieapp.domain.requests.MediaRatingRequest
 import info.firozansari.movieapp.domain.responses.Genre
@@ -15,6 +13,7 @@ import info.firozansari.movieapp.presentation.util.Resource
 import info.firozansari.movieapp.presentation.util.SessionPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -22,6 +21,7 @@ import kotlinx.coroutines.test.setMain
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -220,51 +220,28 @@ class MoviesRepositoryTest {
     // --- Paging Function Tests ---
 
     @Test
-    fun `fetchNowPlayingMoviesPaging returns LiveData`() {
-        // When
-        val liveData = moviesRepository.fetchNowPlayingMoviesPaging()
-
-        // Then
-        // Assert that liveData is not null and is of the correct type
-        // (Further testing of PagingData content would require more complex Paging 3 test setup)
-        assert(liveData is LiveData<PagingData<MovieResult>>)
-        // A more practical test might involve observing the LiveData and checking Pager behavior,
-        // but that often leans more towards an integration test or requires Paging TestHelpers.
-        // For a unit test, verifying the Pager is created with the right source is key.
-        // However, without refactoring to inject PagingSourceFactory, direct verification is tricky.
-        // So we ensure it runs and returns the expected LiveData type.
+    fun `fetchNowPlayingMoviesPaging returns Flow`() {
+        val pagingFlow: Flow<PagingData<MovieResult>> = moviesRepository.fetchNowPlayingMoviesPaging()
+        assertNotNull(pagingFlow)
     }
 
     @Test
-    fun `fetchTopRatedMoviesPaging returns LiveData`() {
-        // When
-        val liveData = moviesRepository.fetchTopRatedMoviesPaging()
-
-        // Then
-        assert(liveData is LiveData<PagingData<MovieResult>>)
+    fun `fetchTopRatedMoviesPaging returns Flow`() {
+        val pagingFlow: Flow<PagingData<MovieResult>> = moviesRepository.fetchTopRatedMoviesPaging()
+        assertNotNull(pagingFlow)
     }
 
     @Test
-    fun `fetchPopularMoviesPaging returns LiveData`() {
-        // When
-        val liveData = moviesRepository.fetchPopularMoviesPaging()
-
-        // Then
-        assert(liveData is LiveData<PagingData<MovieResult>>)
+    fun `fetchPopularMoviesPaging returns Flow`() {
+        val pagingFlow: Flow<PagingData<MovieResult>> = moviesRepository.fetchPopularMoviesPaging()
+        assertNotNull(pagingFlow)
     }
 
     @Test
-    fun `fetchMoviesByGenresPaging returns LiveData`() {
-        // Given
+    fun `fetchMoviesByGenresPaging returns Flow`() {
         val genreIds = "28,12"
-
-        // When
-        val liveData = moviesRepository.fetchMoviesByGenres(genreIds)
-
-        // Then
-        assert(liveData is LiveData<PagingData<MovieResult>>)
-        // Ideally, we'd also verify that GenresMoviesPagingSource is instantiated with these genreIds.
-        // This would require refactoring or a more involved test setup.
+        val pagingFlow: Flow<PagingData<MovieResult>> = moviesRepository.fetchMoviesByGenres(genreIds)
+        assertNotNull(pagingFlow)
     }
 
     private fun getMockMovieList(): List<MovieResult> {

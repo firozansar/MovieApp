@@ -1,95 +1,52 @@
 package info.firozansari.movieapp.presentation.tvlist
 
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import dagger.assisted.Assisted
-import dagger.assisted.AssistedFactory
-import dagger.assisted.AssistedInject
+import dagger.hilt.android.lifecycle.HiltViewModel
 import info.firozansari.movieapp.data.repository.MoviesRepository
 import info.firozansari.movieapp.domain.responses.MovieResult
-import info.firozansari.movieapp.presentation.BaseViewModel
-import info.firozansari.movieapp.presentation.Config.ANIME_SERIES
-import info.firozansari.movieapp.presentation.Config.BOLLYWOOD_MOVIES
-import info.firozansari.movieapp.presentation.Config.NEWLY_LAUNCHED
-import info.firozansari.movieapp.presentation.Config.POPULAR_MOVIES
-import info.firozansari.movieapp.presentation.Config.POPULAR_TV_SHOWS
-import info.firozansari.movieapp.presentation.Config.TOP_RATED_MOVIES
-import info.firozansari.movieapp.presentation.Config.TRENDING_MOVIES
-import info.firozansari.movieapp.presentation.Config.TRENDING_TV_SHOWS
+import info.firozansari.movieapp.presentation.mvi.MviViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import javax.inject.Inject
 
-class TvListViewModel @AssistedInject constructor(
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class TvListViewModel @Inject constructor(
     private val movieRepo: MoviesRepository,
-    @Assisted
-    private val mediaCategory: String
-) : BaseViewModel(movieRepo) {
+    savedStateHandle: SavedStateHandle
+) : MviViewModel<TvListUiState, TvListIntent, TvListEffect>(
+    initialState = TvListUiState(
+        selectedCategory = TvCategory.fromCategoryName(savedStateHandle.get<String>("category"))
+    )
+) {
 
-    @AssistedFactory
-    interface TrendingViewModelFactory {
-        fun create(mediaCategory: String): TvListViewModel
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    companion object {
-        fun providesFactory(
-            assistedFactory: TrendingViewModelFactory,
-            mediaCategory: String
-        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return assistedFactory.create(mediaCategory) as T
+    val pagedTvShows: Flow<PagingData<MovieResult>> = uiState
+        .map { it.selectedCategory }
+        .distinctUntilChanged()
+        .flatMapLatest { category ->
+            when (category) {
+                TvCategory.TRENDING -> movieRepo.fetchTrendingTvShowsPaging()
+                TvCategory.POPULAR -> movieRepo.fetchPopularTvShowsPaging()
+                TvCategory.ANIME -> movieRepo.fetchAnimeSeriesPaging()
             }
         }
-    }
+        .cachedIn(viewModelScope)
 
-    lateinit var categoryWiseMediaList: LiveData<PagingData<MovieResult>>
+    override fun handleIntent(intent: TvListIntent) {
+        when (intent) {
+            is TvListIntent.SelectCategory -> {
+                setState { copy(selectedCategory = intent.category) }
+            }
 
-    init {
-        when (mediaCategory) {
-            TRENDING_MOVIES -> getTrendingMovies()
-            TRENDING_TV_SHOWS -> getTrendingTvShows()
-            NEWLY_LAUNCHED -> getNewlyLaunchedMovies()
-            POPULAR_MOVIES -> getPopularMovies()
-            POPULAR_TV_SHOWS -> getPopularTvShows()
-            TOP_RATED_MOVIES -> getTopRatedMovies()
-            ANIME_SERIES -> getAnimeSeries()
-            BOLLYWOOD_MOVIES -> getBollywoodMovies()
-            else -> getTrendingTvShows()
+            is TvListIntent.TvShowClicked -> {
+                sendEffect { TvListEffect.NavigateToTvDetail(intent.tvShow.id) }
+            }
         }
-    }
-
-    private fun getTrendingMovies() {
-        categoryWiseMediaList = movieRepo.fetchTrendingMoviesPaging().cachedIn(viewModelScope)
-    }
-
-    private fun getTrendingTvShows() {
-        categoryWiseMediaList = movieRepo.fetchTrendingTvShowsPaging().cachedIn(viewModelScope)
-    }
-
-    private fun getNewlyLaunchedMovies() {
-        categoryWiseMediaList = movieRepo.fetchNowPlayingMoviesPaging().cachedIn(viewModelScope)
-    }
-
-    private fun getPopularMovies() {
-        categoryWiseMediaList = movieRepo.fetchPopularMoviesPaging().cachedIn(viewModelScope)
-    }
-
-    private fun getPopularTvShows() {
-        categoryWiseMediaList = movieRepo.fetchPopularTvShowsPaging().cachedIn(viewModelScope)
-    }
-
-    private fun getTopRatedMovies() {
-        categoryWiseMediaList = movieRepo.fetchTopRatedMoviesPaging().cachedIn(viewModelScope)
-    }
-
-    private fun getAnimeSeries() {
-        categoryWiseMediaList = movieRepo.fetchAnimeSeriesPaging().cachedIn(viewModelScope)
-    }
-
-    private fun getBollywoodMovies() {
-        categoryWiseMediaList = movieRepo.fetchBollywoodMoviesPaging().cachedIn(viewModelScope)
     }
 }

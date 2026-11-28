@@ -1,224 +1,125 @@
 package info.firozansari.movieapp.presentation.auth
 
-import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import info.firozansari.movieapp.data.repository.AuthRepository
-import info.firozansari.movieapp.data.repository.MoviesRepository
-import info.firozansari.movieapp.domain.requests.AddToFavouriteRequest
-import info.firozansari.movieapp.domain.requests.AddToWatchListRequest
-import info.firozansari.movieapp.domain.responses.AccessTokenResponse
-import info.firozansari.movieapp.domain.responses.AccountDetailsResponse
-import info.firozansari.movieapp.domain.responses.MovieListResponse
-import info.firozansari.movieapp.domain.responses.MovieResult
-import info.firozansari.movieapp.domain.responses.RequestTokenResponse
-import info.firozansari.movieapp.domain.responses.SessionResponse
-import info.firozansari.movieapp.presentation.BaseViewModel
+import info.firozansari.movieapp.presentation.Config.TMDB_AUTHENTICATION_WEB_PAGE_REDIRECT_URL
+import info.firozansari.movieapp.presentation.mvi.MviViewModel
 import info.firozansari.movieapp.presentation.util.Resource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.zip
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import okhttp3.ResponseBody
-import retrofit2.HttpException
-import retrofit2.Response
-import java.io.IOException
 import javax.inject.Inject
 
+/**
+ * MVI ViewModel managing the 5-step TMDB v4/v3 authentication flow:
+ * 1. Request v4 request token
+ * 2. Redirect user to TMDB approval URL via Chrome Custom Tab
+ * 3. Receive deep-link callback -> exchange for user access token
+ * 4. Convert v4 access token to v3 session ID
+ * 5. Fetch & persist account details, then navigate to MainActivity
+ */
 @HiltViewModel
 class AuthViewModel @Inject constructor(
-    private val authRepo: AuthRepository,
-    private val moviesRepo: MoviesRepository
-) : BaseViewModel(authRepo) {
+    private val authRepo: AuthRepository
+) : MviViewModel<AuthUiState, AuthIntent, AuthEffect>(AuthUiState()) {
 
-    // Request Token
-    private var _requestToken: MutableLiveData<Resource<RequestTokenResponse>> = MutableLiveData()
-    var requestToken: LiveData<Resource<RequestTokenResponse>> = _requestToken
+    private var pendingRequestToken: String? = null
+    private var callbackReceived: Boolean = false
 
-    // User Access Token
-    private var _accessToken: MutableLiveData<Resource<AccessTokenResponse>> = MutableLiveData()
-    var accessToken: LiveData<Resource<AccessTokenResponse>> = _accessToken
-
-    // Session ID
-    private var _sessionId: MutableLiveData<Resource<SessionResponse>> = MutableLiveData()
-    var sessionId: LiveData<Resource<SessionResponse>> = _sessionId
-
-    // User Account
-    private var _userAccount: MutableLiveData<Resource<AccountDetailsResponse>> = MutableLiveData()
-    var userAccount: LiveData<Resource<AccountDetailsResponse>> = _userAccount
-
-    // WatchList
-    private var _watchList: MutableLiveData<Resource<MutableList<MovieResult>>> = MutableLiveData()
-    var watchList: LiveData<Resource<MutableList<MovieResult>>> = _watchList
-
-    // Favourite List
-    private var _favouriteList: MutableLiveData<Resource<MutableList<MovieResult>>> =
-        MutableLiveData()
-    var favouriteList: LiveData<Resource<MutableList<MovieResult>>> = _favouriteList
-
-    // Rating List
-    private var _ratingList: MutableLiveData<Resource<MutableList<MovieResult>>> = MutableLiveData()
-    var ratingList: LiveData<Resource<MutableList<MovieResult>>> = _ratingList
-
-    fun getUserDetail(sessionId: String) = viewModelScope.launch {
-        _userAccount.postValue(Resource.Loading())
-        _userAccount.postValue(authRepo.getUserDetail(sessionId = sessionId))
+    override fun handleIntent(intent: AuthIntent) {
+        when (intent) {
+            AuthIntent.CheckExistingSession -> checkExistingSession()
+            AuthIntent.SignInClicked -> startAuthFlow()
+            AuthIntent.SkipClicked -> sendEffect { AuthEffect.NavigateToMain }
+            is AuthIntent.HandleAuthCallback -> completeAuthFlow(intent.callbackUri)
+            AuthIntent.ResumeFromCustomTab -> handleResume()
+        }
     }
 
-    fun requestToken() = viewModelScope.launch {
-        _requestToken.postValue(Resource.Loading())
-        _requestToken.postValue(authRepo.requestToken())
+    private fun checkExistingSession() {
+        viewModelScope.launch {
+            val sessionId = authRepo.getSessionId().first()
+            val accountId = authRepo.getAccountId().first()
+            if (sessionId != null && accountId != null) {
+                sendEffect { AuthEffect.NavigateToMain }
+            }
+        }
     }
 
-    fun requestUserAccessToken(
-        requestToken: String
-    ) = viewModelScope.launch {
-        _accessToken.postValue(Resource.Loading())
-        _accessToken.postValue(authRepo.requestUserAccessToken(requestToken))
-    }
-
-    fun createSessionId(accessToken: String) = viewModelScope.launch {
-        _sessionId.postValue(Resource.Loading())
-        _sessionId.postValue(authRepo.createSession(accessToken = accessToken))
-    }
-
-    fun getFavouriteList(accountId: Int, sessionId: String) = viewModelScope.launch {
-        _favouriteList.postValue(Resource.Loading())
-
-        authRepo.getFavouriteMovies(
-            accountId = accountId,
-            sessionId = sessionId
-        ).zip(
-            authRepo.getFavouriteTvShows(
-                accountId = accountId,
-                sessionId = sessionId
-            )
-        ) { favouriteMoviesResponse: Response<MovieListResponse>, favouriteShowsResponse: Response<MovieListResponse> ->
-
-            val favouriteMediaList = mutableListOf<MovieResult>()
-            favouriteMediaList.addAll(favouriteMoviesResponse.body()!!.movieResults)
-            favouriteMediaList.addAll(favouriteShowsResponse.body()!!.movieResults)
-            return@zip favouriteMediaList
-        }.flowOn(Dispatchers.Default)
-            .catch { throwable ->
-                when (throwable) {
-                    is HttpException -> {
-                        _favouriteList.postValue(
-                            Resource.Error(
-                                errorMessage = throwable.message ?: "Something went wrong"
+    private fun startAuthFlow() {
+        viewModelScope.launch {
+            callbackReceived = false
+            setState { copy(isLoading = true, isAwaitingApproval = false, errorMessage = null) }
+            when (val tokenResult = authRepo.requestToken()) {
+                is Resource.Success -> {
+                    val token = tokenResult.data?.requestToken
+                    if (token.isNullOrBlank()) {
+                        failAuth("Could not generate authentication token")
+                    } else {
+                        pendingRequestToken = token
+                        setState { copy(isLoading = true, isAwaitingApproval = true) }
+                        sendEffect {
+                            AuthEffect.LaunchCustomTab(
+                                TMDB_AUTHENTICATION_WEB_PAGE_REDIRECT_URL + token
                             )
-                        )
+                        }
                     }
-                    is IOException -> _favouriteList.postValue(
-                        Resource.Error(
-                            errorMessage = "Please check your inernet connection"
-                        )
-                    )
                 }
+                is Resource.Error -> failAuth(tokenResult.message ?: "Authentication failed")
+                is Resource.Loading -> Unit
             }
-            .collect {
-                _favouriteList.postValue(Resource.Success(data = it))
-            }
+        }
     }
 
-    fun getWatchList(accountId: Int, sessionId: String) = viewModelScope.launch {
-        _watchList.postValue(Resource.Loading())
+    private fun completeAuthFlow(callbackUri: String?) {
+        callbackReceived = true
+        val token = pendingRequestToken
+        if (callbackUri == null || token.isNullOrBlank()) {
+            failAuth("Authentication approval denied")
+            return
+        }
 
-        authRepo.getMoviesWatchList(
-            accountId = accountId,
-            sessionId = sessionId
-        ).zip(
-            authRepo.getTvShowsWatchList(
-                accountId,
-                sessionId
-            )
-        ) { movieWatchList, tvShowWatchList ->
+        viewModelScope.launch {
+            setState { copy(isLoading = true, isAwaitingApproval = false, errorMessage = null) }
 
-            val watchList = mutableListOf<MovieResult>()
-            watchList.addAll(movieWatchList.body()!!.movieResults)
-            watchList.addAll(tvShowWatchList.body()!!.movieResults)
-            watchList
-        }.flowOn(Dispatchers.Default)
-            .catch { throwable ->
-                when (throwable) {
-                    is HttpException -> _watchList.postValue(
-                        Resource.Error(
-                            errorMessage = "Something went wrong"
-                        )
-                    )
-
-                    is IOException -> _watchList.postValue(
-                        Resource.Error(
-                            errorMessage = "Please check your internet connection"
-                        )
-                    )
-                }
+            val accessResult = authRepo.requestUserAccessToken(token)
+            val accessToken = (accessResult as? Resource.Success)?.data?.accessToken
+            if (accessToken == null) {
+                failAuth(accessResult.message ?: "Failed to obtain access token")
+                return@launch
             }
-            .collect {
-                _watchList.postValue(Resource.Success(data = it))
+            authRepo.saveAccessToken(accessToken)
+
+            val sessionResult = authRepo.createSession(accessToken)
+            val sessionId = (sessionResult as? Resource.Success)?.data?.sessionId
+            if (sessionId == null) {
+                failAuth(sessionResult.message ?: "Failed to create session")
+                return@launch
             }
+            authRepo.saveSessionId(sessionId)
+
+            val accountResult = authRepo.getUserDetail(sessionId)
+            val account = (accountResult as? Resource.Success)?.data
+            if (account == null) {
+                failAuth(accountResult.message ?: "Failed to load account details")
+                return@launch
+            }
+
+            authRepo.saveAccountId(account.id)
+            authRepo.saveUserName(account.username)
+            setState { copy(isLoading = false, isAwaitingApproval = false, errorMessage = null) }
+            sendEffect { AuthEffect.NavigateToMain }
+        }
     }
 
-    fun getRatedMovies(accountId: Int, sessionId: String) = viewModelScope.launch {
-        _ratingList.postValue(Resource.Loading())
-
-        authRepo.getRatedMovies(
-            accountId = accountId,
-            sessionId = sessionId
-        ).zip(authRepo.getRatedTvShows(accountId = accountId, sessionId = sessionId)) { rM, rTv ->
-
-            val ratingList = mutableListOf<MovieResult>()
-            ratingList.addAll(rM.body()!!.movieResults)
-            ratingList.addAll(rTv.body()!!.movieResults)
-            ratingList
-        }.flowOn(Dispatchers.Default)
-            .catch { throwable ->
-                when (throwable) {
-                    is HttpException -> _ratingList.postValue(
-                        Resource.Error(
-                            errorMessage = throwable.message ?: "Something went wrong"
-                        )
-                    )
-
-                    is IOException -> _ratingList.postValue(
-                        Resource.Error(
-                            errorMessage = "Please check your internet connection"
-                        )
-                    )
-                }
-            }
-            .collect {
-                _ratingList.postValue(Resource.Success(data = it))
-            }
+    private fun handleResume() {
+        if (currentState.isAwaitingApproval && !callbackReceived) {
+            failAuth("Authentication approval denied")
+        }
     }
 
-    suspend fun removeFromWatchList(
-        accountId: Int,
-        sessionId: String,
-        addToWatchListRequest: AddToWatchListRequest
-    ) = flow<Resource<ResponseBody>> {
-        emit(Resource.Loading())
-        emit(moviesRepo.addToWatchList(accountId, sessionId, addToWatchListRequest))
-    }
-
-    suspend fun removeFromFavourites(
-        accountId: Int,
-        sessionId: String,
-        addToFavouriteRequest: AddToFavouriteRequest
-    ) = flow {
-        emit(Resource.Loading())
-        emit(moviesRepo.addToFavourites(accountId, sessionId, addToFavouriteRequest))
-    }
-
-    suspend fun deleteRating(
-        mediaId: Int,
-        isMovie: Boolean,
-        sessionId: String
-    ) = flow {
-        emit(Resource.Loading())
-        emit(moviesRepo.deleteRating(mediaId = mediaId, isMovie = isMovie, sessionId = sessionId))
+    private fun failAuth(message: String) {
+        setState { copy(isLoading = false, isAwaitingApproval = false, errorMessage = message) }
+        sendEffect { AuthEffect.ShowMessage(message) }
     }
 }

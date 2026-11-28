@@ -1,10 +1,8 @@
 package info.firozansari.movieapp.data.repository
 
-import androidx.lifecycle.LiveData
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
-import androidx.paging.liveData
 import info.firozansari.movieapp.data.api.TMDBApiServiceV3
 import info.firozansari.movieapp.data.paging.AnimePagingSource
 import info.firozansari.movieapp.data.paging.BollywoodPagingSource
@@ -22,6 +20,7 @@ import info.firozansari.movieapp.domain.responses.MovieResult
 import info.firozansari.movieapp.presentation.Config.MOVIE
 import info.firozansari.movieapp.presentation.Config.TV
 import info.firozansari.movieapp.presentation.util.SessionPrefs
+import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 
 class MoviesRepository @Inject constructor(
@@ -41,58 +40,58 @@ class MoviesRepository @Inject constructor(
 
     suspend fun fetchBollywoodMovies() = safeApiCall { apiV3.fetchBollywoodMovies() }
 
-    fun fetchNowPlayingMoviesPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchNowPlayingMoviesPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 NowPlayingPagingSource(apiV3)
             }
-        ).liveData
+        ).flow
     }
 
-    fun fetchTopRatedMoviesPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchTopRatedMoviesPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 TopRatedPagingSource(apiV3)
             }
-        ).liveData
+        ).flow
     }
 
-    fun fetchPopularMoviesPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchPopularMoviesPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 PopularMoviesPagingSource(apiV3)
             }
-        ).liveData
+        ).flow
     }
 
-    fun fetchPopularTvShowsPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchPopularTvShowsPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 PopularTvPagingSource(apiV3)
             }
-        ).liveData
+        ).flow
     }
 
-    fun fetchAnimeSeriesPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchAnimeSeriesPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 AnimePagingSource(apiV3)
             }
-        ).liveData
+        ).flow
     }
 
-    fun fetchBollywoodMoviesPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchBollywoodMoviesPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 BollywoodPagingSource(apiV3)
             }
-        ).liveData
+        ).flow
     }
 
     suspend fun fetchUpcomingMovies() = safeApiCall {
@@ -103,22 +102,22 @@ class MoviesRepository @Inject constructor(
         apiV3.fetchTrending(mediaType = "movie", timeWindow = "week")
     }
 
-    fun fetchTrendingMoviesPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchTrendingMoviesPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 TrendingMediaPagingSource(api = apiV3, mediaType = MOVIE)
             }
-        ).liveData
+        ).flow
     }
 
-    fun fetchTrendingTvShowsPaging(): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchTrendingTvShowsPaging(): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 TrendingMediaPagingSource(api = apiV3, mediaType = TV)
             }
-        ).liveData
+        ).flow
     }
 
     suspend fun fetchTrendingTvShows() = safeApiCall {
@@ -169,22 +168,22 @@ class MoviesRepository @Inject constructor(
         apiV3.fetchTvEpisodeDetails(tvId = tvId, seasonNumber, episodeNumber)
     }
 
-    fun fetchMoviesByGenres(genresIds: String): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchMoviesByGenres(genresIds: String): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 GenresMoviesPagingSource(api = apiV3, genresIds = genresIds)
             }
-        ).liveData
+        ).flow
     }
 
-    fun fetchTvShowsByGenres(genresIds: String): LiveData<PagingData<MovieResult>> {
-        return Pager<Int, MovieResult>(
+    fun fetchTvShowsByGenres(genresIds: String): Flow<PagingData<MovieResult>> {
+        return Pager(
             config = PagingConfig(enablePlaceholders = false, pageSize = 20),
             pagingSourceFactory = {
                 GenresTvShowsPagingSource(api = apiV3, genresIds = genresIds)
             }
-        ).liveData
+        ).flow
     }
 
     suspend fun fetchMovieCast(movieId: Int) = safeApiCall {
